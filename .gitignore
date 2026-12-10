@@ -1,0 +1,17 @@
+# Variáveis de ambiente e segredos
+.env
+*.env
+
+# Ambientes virtuais Python
+.venv/
+venv/
+env/
+
+# Cache e arquivos compilados do Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Configurações locais de IDE
+.vscode/
+.idea/
