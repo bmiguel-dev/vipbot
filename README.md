@@ -304,18 +304,3 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT
 
 ---
 
-## 🤝 Contribuindo
-
-Contribuições são bem-vindas!
-
-1. Faça um fork do projeto
-2. Crie uma branch: `git checkout -b feature/minha-feature`
-3. Commit suas alterações: `git commit -m "feat: minha nova feature"`
-4. Envie para o repositório: `git push origin feature/minha-feature`
-5. Abra um Pull Request
-
----
-
-## 📄 Licença
-
-Distribuído sob a licença **MIT**. Consulte o arquivo `LICENSE` para mais informações.
