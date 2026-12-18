@@ -25,7 +25,8 @@ class Cliente(BaseModel):
     plano_id: Optional[int] = None
     data_vencimento: Optional[datetime] = None
     proximo_plano_id: Optional[int] = None
-    status: Literal["ativo", "banido", "vencido"] = "vencido"
+    status: Literal["frio", "ativo", "banido", "vencido"] = "frio"
+    criado_em: Optional[datetime] = None
 
 
 class AssinanteDetalhado(Cliente):
@@ -41,7 +42,12 @@ class Transacao(BaseModel):
     id_telegram: int
     plano_id: int
     valor: Decimal
-    status: Literal["pendente", "aprovado", "recusado", "resgatado"]
+    status: Literal["pendente", "aprovado", "recusado", "resgatado", "reembolsado"]
+    eh_renovacao: bool = False
+    eh_primeira_compra: bool = False
+    criado_em: Optional[datetime] = None
+    pago_em: Optional[datetime] = None
+    reembolsado_em: Optional[datetime] = None
 
 
 class CheckoutInfo(BaseModel):
@@ -50,19 +56,16 @@ class CheckoutInfo(BaseModel):
     link_pagamento: str
     plano: Plano
 
-
 class ConfirmacaoAssinaturaResult(BaseModel):
-    """Resultado entregue ao handler após aprovar o pagamento."""
+    id_telegram: int
     plano_nome: str
     nova_data_vencimento: datetime
-    agendado_como_proximo: bool
-    link_convite_vip: str
+    agendado_como_proximo: bool = False
 
 
 class RelatorioVendas(BaseModel):
     vendas_hoje: int = 0
     vendas_ontem: int = 0
-    contas_ativas: int = 0
     qtd_plano_anual: int = 0
     qtd_plano_semestral: int = 0
     qtd_plano_mensal: int = 0

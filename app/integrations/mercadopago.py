@@ -11,7 +11,9 @@ from typing import Optional
 import httpx
 from app.core.config import Settings
 from app.domain.models import Plano
-
+import hashlib
+import hmac
+from urllib.parse import quote
 
 @dataclass
 class StatusPagamentoMP:
@@ -120,4 +122,88 @@ class MercadoPagoGateway:
             aprovado=(status == "approved"),
             status_detalhe=status,
             email_pagador=payer_email,
+        )
+
+    def validar_assinatura_webhook(
+    self,
+    x_signature: Optional[str],
+    x_request_id: Optional[str],
+    data_id_query: Optional[str],
+) -> bool:
+        """
+        Valida a autenticidade do webhook usando HMAC-SHA256 sobre o manifest:
+        id:[data.id];request-id:[x-request-id];ts:[ts];
+        """
+        secret = self.settings.MERCADO_PAGO_WEBHOOK_SECRET
+        if not secret or not x_signature:
+            return False
+
+        partes: dict[str, str] = {}
+        for item in x_signature.split(","):
+            if "=" in item:
+                chave, valor = item.split("=", 1)
+                partes[chave.strip()] = valor.strip()
+
+        ts = partes.get("ts")
+        v1 = partes.get("v1")
+        if not ts or not v1:
+            return False
+
+        campos: list[str] = []
+        if data_id_query:
+            campos.append(f"id:{data_id_query.lower()};")
+        if x_request_id:
+            campos.append(f"request-id:{x_request_id};")
+        campos.append(f"ts:{ts};")
+        manifest = "".join(campos)
+
+        esperada = hmac.new(
+            secret.encode("utf-8"),
+            manifest.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        return hmac.compare_digest(
+            esperada.encode("utf-8"),
+            v1.lower().encode("utf-8"),
+        )
+
+    async def consultar_pagamento_por_id(
+        self, payment_id: str, simular_falha: bool = False
+    ) -> StatusPagamentoMP:
+        """
+        Consulta um pagamento diretamente pelo ID numérico enviado no webhook
+        (`data.id`), retornando também o `external_reference` (`VIP-...`).
+        """
+        if self.settings.is_mp_mock_mode:
+            if simular_falha:
+                return StatusPagamentoMP(
+                    aprovado=False,
+                    status_detalhe="rejected (Simulação)",
+                    external_reference=payment_id,
+                )
+            return StatusPagamentoMP(
+                aprovado=True,
+                status_detalhe="approved",
+                email_pagador=f"cliente_{payment_id}@exemplo.com",
+                external_reference=payment_id,
+            )
+
+        headers = {
+            "Authorization": f"Bearer {self.settings.MERCADO_PAGO_ACCESS_TOKEN}",
+        }
+        payment_id_safe = quote(str(payment_id), safe="")
+        resp = await self.http_client.get(
+            f"{self.BASE_URL}/v1/payments/{payment_id_safe}",
+            headers=headers,
+        )
+        resp.raise_for_status()
+        dados = resp.json()
+
+        status = dados.get("status", "pending")
+        return StatusPagamentoMP(
+            aprovado=(status == "approved"),
+            status_detalhe=status,
+            email_pagador=(dados.get("payer") or {}).get("email"),
+            external_reference=dados.get("external_reference"),
         )

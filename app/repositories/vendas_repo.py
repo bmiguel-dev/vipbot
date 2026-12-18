@@ -1,5 +1,6 @@
 """
-Camada de Repositório: Atualiza e consulta os indicadores consolidados da tabela `vendas`.
+Camada de Repositório: Atualiza e consulta os indicadores diários da tabela `vendas`
+usando fuso America/Sao_Paulo (sem a coluna redundante `contas_ativas`).
 """
 
 from psycopg import AsyncConnection
@@ -13,11 +14,6 @@ class VendasRepository:
         nome_plano: str,
         eh_renovacao: bool = False,
     ) -> None:
-        """
-        Atualiza de forma atômica os contadores do dia atual (`CURRENT_DATE`),
-        incrementando `vendas_hoje`, `contas_ativas`, `qtd_renovacoes` (quando aplicável)
-        e o contador específico do plano vendido.
-        """
         plano_lower = nome_plano.strip().lower()
         inc_anual = 1 if "anual" in plano_lower else 0
         inc_semestral = 1 if "semestral" in plano_lower else 0
@@ -29,17 +25,22 @@ class VendasRepository:
                 data_referencia,
                 vendas_hoje,
                 vendas_ontem,
-                contas_ativas,
                 qtd_plano_anual,
                 qtd_plano_semestral,
                 qtd_plano_mensal,
                 qtd_renovacoes
             )
             VALUES (
-                CURRENT_DATE,
+                (NOW() AT TIME ZONE 'America/Sao_Paulo')::date,
                 1,
-                COALESCE((SELECT vendas_hoje FROM vendas WHERE data_referencia = CURRENT_DATE - 1), 0),
-                (SELECT COUNT(*) FROM clientes WHERE status = 'ativo'),
+                COALESCE(
+                    (
+                        SELECT vendas_hoje
+                        FROM vendas
+                        WHERE data_referencia = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date - 1
+                    ),
+                    0
+                ),
                 %s,
                 %s,
                 %s,
@@ -47,7 +48,6 @@ class VendasRepository:
             )
             ON CONFLICT (data_referencia) DO UPDATE SET
                 vendas_hoje = vendas.vendas_hoje + 1,
-                contas_ativas = (SELECT COUNT(*) FROM clientes WHERE status = 'ativo'),
                 qtd_plano_anual = vendas.qtd_plano_anual + %s,
                 qtd_plano_semestral = vendas.qtd_plano_semestral + %s,
                 qtd_plano_mensal = vendas.qtd_plano_mensal + %s,
@@ -71,13 +71,12 @@ class VendasRepository:
             SELECT
                 vendas_hoje,
                 vendas_ontem,
-                contas_ativas,
                 qtd_plano_anual,
                 qtd_plano_semestral,
                 qtd_plano_mensal,
                 qtd_renovacoes
             FROM vendas
-            WHERE data_referencia = CURRENT_DATE;
+            WHERE data_referencia = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date;
         """
         async with conn.cursor() as cur:
             await cur.execute(query)
@@ -85,14 +84,18 @@ class VendasRepository:
             return RelatorioVendas(**row) if row else RelatorioVendas()
 
     async def obter_vendas_ontem(self, conn: AsyncConnection) -> int:
-        """
-        Busca `vendas_ontem` da linha de hoje ou, caso ainda não tenha ocorrido
-        nenhuma venda hoje, busca `vendas_hoje` diretamente do registro de ontem.
-        """
         query = """
             SELECT COALESCE(
-                (SELECT vendas_ontem FROM vendas WHERE data_referencia = CURRENT_DATE),
-                (SELECT vendas_hoje FROM vendas WHERE data_referencia = CURRENT_DATE - 1),
+                (
+                    SELECT vendas_ontem
+                    FROM vendas
+                    WHERE data_referencia = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date
+                ),
+                (
+                    SELECT vendas_hoje
+                    FROM vendas
+                    WHERE data_referencia = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date - 1
+                ),
                 0
             ) AS total_ontem;
         """

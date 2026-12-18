@@ -1,5 +1,5 @@
 """
-Handlers do Fluxo Administrativo (9 comandos):
+Handlers do Fluxo Administrativo (10 comandos):
 1. /ativo
 2. /expirados
 3. /assinante <id_telegram>
@@ -9,6 +9,7 @@ Handlers do Fluxo Administrativo (9 comandos):
 7. /criar_plano (com FSM + botão Cancelar)
 8. /status_plano (com FSM + botão Cancelar)
 9. /msg_vencidos <texto>
+10. /reembolsar <codigo_transacao>
 """
 
 from decimal import Decimal, InvalidOperation
@@ -23,6 +24,7 @@ from psycopg.errors import UniqueViolation
 import redis.asyncio as redis
 from app.bot.filter import IsAdminFilter
 from app.bot.keyboards.admin_kb import AdminCallback, teclado_cancelar_admin
+from app.core.timezone import formatar_dt_br_texto
 from app.domain.models import Plano
 from app.services.admin_service import AdminService
 
@@ -51,9 +53,6 @@ def _formatar_lista_planos_admin(planos: list[Plano]) -> str:
     return "\n".join(linhas)
 
 
-# ---------------------------------------------------------------------------
-# Callback global de Cancelamento para fluxos FSM do Admin
-# ---------------------------------------------------------------------------
 @router.callback_query(AdminCallback.filter(F.acao == "cancelar"))
 async def cancelar_operacao_admin(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
@@ -62,9 +61,6 @@ async def cancelar_operacao_admin(callback: CallbackQuery, state: FSMContext) ->
         await callback.message.edit_text("❌ Operação cancelada pelo administrador.")
 
 
-# ---------------------------------------------------------------------------
-# 1. /ativo -> Contabiliza clientes com status = 'ativo'
-# ---------------------------------------------------------------------------
 @router.message(Command("ativo"))
 async def cmd_ativo(
     message: Message,
@@ -77,9 +73,6 @@ async def cmd_ativo(
     await message.answer(f"✅ <b>Assinaturas ativas no momento:</b> <code>{total}</code>")
 
 
-# ---------------------------------------------------------------------------
-# 2. /expirados -> Contabiliza clientes com status = 'vencido'
-# ---------------------------------------------------------------------------
 @router.message(Command("expirados"))
 async def cmd_expirados(
     message: Message,
@@ -89,12 +82,9 @@ async def cmd_expirados(
 ) -> None:
     await state.clear()
     total = await admin_service.contar_expirados(conn)
-    await message.answer(f"⏳ <b>Clientes com status vencido:</b> <code>{total}</code>")
+    await message.answer(f"⏳ <b>Clientes com status vencido (ex-assinantes):</b> <code>{total}</code>")
 
 
-# ---------------------------------------------------------------------------
-# 3. /assinante <id_telegram> -> Dados do cliente + JOIN com tabela `planos`
-# ---------------------------------------------------------------------------
 @router.message(Command("assinante"))
 async def cmd_assinante(
     message: Message,
@@ -130,11 +120,7 @@ async def cmd_assinante(
         if assinante.proximo_plano_id and assinante.proximo_plano_nome
         else "Nenhum"
     )
-    vencimento_txt = (
-        assinante.data_vencimento.strftime("%d/%m/%Y às %H:%M UTC")
-        if assinante.data_vencimento
-        else "—"
-    )
+    vencimento_txt = formatar_dt_br_texto(assinante.data_vencimento)
 
     texto = (
         f"👤 <b>Ficha do Assinante</b>\n\n"
@@ -149,9 +135,6 @@ async def cmd_assinante(
     await message.answer(texto)
 
 
-# ---------------------------------------------------------------------------
-# 4. /banir <id_telegram> -> Muda status para 'banido' e remove do grupo
-# ---------------------------------------------------------------------------
 @router.message(Command("banir"))
 async def cmd_banir(
     message: Message,
@@ -183,9 +166,6 @@ async def cmd_banir(
     )
 
 
-# ---------------------------------------------------------------------------
-# 5. /vendas_hoje -> Retorna indicador `vendas_hoje` da tabela `vendas`
-# ---------------------------------------------------------------------------
 @router.message(Command("vendas_hoje"))
 async def cmd_vendas_hoje(
     message: Message,
@@ -204,9 +184,6 @@ async def cmd_vendas_hoje(
     )
 
 
-# ---------------------------------------------------------------------------
-# 6. /vendas_ontem -> Retorna indicador `vendas_ontem` da tabela `vendas`
-# ---------------------------------------------------------------------------
 @router.message(Command("vendas_ontem"))
 async def cmd_vendas_ontem(
     message: Message,
@@ -219,9 +196,6 @@ async def cmd_vendas_ontem(
     await message.answer(f"📅 <b>Vendas Ontem:</b> <code>{total_ontem}</code>")
 
 
-# ---------------------------------------------------------------------------
-# 7. /criar_plano -> Lista planos atuais, pede dados separados por vírgula + Cancelar
-# ---------------------------------------------------------------------------
 @router.message(Command("criar_plano"))
 async def cmd_criar_plano(
     message: Message,
@@ -256,7 +230,6 @@ async def processar_criacao_plano(
     if not message.text:
         return
 
-    # maxsplit=3 permite que a descrição contenha vírgulas sem quebrar o parser
     partes = [p.strip() for p in message.text.split(",", maxsplit=3)]
     if len(partes) != 4 or not all(partes):
         await message.answer(
@@ -318,9 +291,6 @@ async def processar_criacao_plano(
     )
 
 
-# ---------------------------------------------------------------------------
-# 8. /status_plano -> Lista planos + IDs + Cancelar e altera `ativo` para False
-# ---------------------------------------------------------------------------
 @router.message(Command("status_plano"))
 async def cmd_status_plano(
     message: Message,
@@ -384,9 +354,6 @@ async def processar_status_plano(
     )
 
 
-# ---------------------------------------------------------------------------
-# 9. /msg_vencidos <texto> -> Dispara mensagem para todos os clientes 'vencido'
-# ---------------------------------------------------------------------------
 @router.message(Command("msg_vencidos"))
 async def cmd_msg_vencidos(
     message: Message,
@@ -414,4 +381,35 @@ async def cmd_msg_vencidos(
         f"• <b>Total com status 'vencido':</b> {resultado.total_destinatarios}\n"
         f"• <b>Enviadas com sucesso:</b> {resultado.enviados}\n"
         f"• <b>Falhas (bot bloqueado/inativo):</b> {resultado.falhas}"
+    )
+
+
+@router.message(Command("reembolsar"))
+async def cmd_reembolsar(
+    message: Message,
+    command: CommandObject,
+    state: FSMContext,
+    bot: Bot,
+    conn: AsyncConnection,
+    admin_service: AdminService,
+) -> None:
+    await state.clear()
+    if not command.args or not command.args.strip():
+        await message.answer(
+            "⚠️ Informe o código da transação.\n"
+            "<b>Exemplo:</b> <code>/reembolsar VIP-1001-TESTE01</code>"
+        )
+        return
+
+    codigo = command.args.strip()
+    sucesso, detalhe = await admin_service.reembolsar_transacao(conn, bot, codigo)
+
+    if not sucesso:
+        await message.answer(f"❌ {html.escape(detalhe)}")
+        return
+
+    await message.answer(
+        f"↩️ <b>Reembolso processado!</b>\n"
+        f"• <b>Código:</b> <code>{html.escape(codigo)}</code>\n"
+        f"• <b>Resultado:</b> {html.escape(detalhe)}"
     )
