@@ -160,8 +160,10 @@ async def telegram_webhook(
         )
     ):
         raise HTTPException(status_code=403, detail="Token de webhook inválido.")
-
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Payload JSON inválido.")
     bot = request.app.state.bot
     dp = request.app.state.dp
 

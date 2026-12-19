@@ -262,6 +262,7 @@ class MercadoPagoGateway:
             return False
 
         # Trata `ts` tanto em milissegundos (13 dígitos) quanto em segundos (10 dígitos)
+        # evita anti-replay
         ts_segundos = ts_int / 1000.0 if ts_int >= 1_000_000_000_000 else float(ts_int)
         idade = time.time() - ts_segundos
         return -300 <= idade <= max_age_seconds
