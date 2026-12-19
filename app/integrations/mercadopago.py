@@ -26,6 +26,8 @@ class StatusPagamentoMP:
     payment_id: Optional[int] = None
     valor_pago: Optional[Decimal] = None
     moeda: Optional[str] = None
+    api_status_detail: Optional[str] = None
+    valor_reembolsado: Optional[Decimal] = None
 
 
 def _parse_decimal(valor: object) -> Optional[Decimal]:
@@ -54,15 +56,24 @@ class MercadoPagoGateway:
     @staticmethod
     def _mapear_pagamento(dados: dict) -> StatusPagamentoMP:
         status = str(dados.get("status", "pending"))
+        api_status_detail = dados.get("status_detail")
+        valor_reembolsado = _parse_decimal(dados.get("transaction_amount_refunded"))
+        houve_reembolso_parcial = (
+            api_status_detail == "partially_refunded"
+            or (valor_reembolsado is not None and valor_reembolsado > 0)
+        )
+
         return StatusPagamentoMP(
-            aprovado=(status == "approved"),
+            aprovado=(status == "approved" and not houve_reembolso_parcial),
             status_detalhe=status,
             email_pagador=(dados.get("payer") or {}).get("email"),
             external_reference=dados.get("external_reference"),
             payment_id=_parse_int(dados.get("id")),
             valor_pago=_parse_decimal(dados.get("transaction_amount")),
             moeda=dados.get("currency_id"),
-        )
+            api_status_detail=api_status_detail,
+            valor_reembolsado=valor_reembolsado,
+            )
 
     async def criar_checkout(
         self, id_telegram: int, nome_cliente: str, plano: Plano

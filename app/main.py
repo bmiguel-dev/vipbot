@@ -231,8 +231,26 @@ async def mercadopago_webhook(
         logger.exception("Falha de rede ao consultar pagamento %s no Mercado Pago.", payment_id)
         return Response(status_code=500)
 
-    # Estorno / chargeback automático
-    if status_pgto.status_detalhe in {"refunded", "charged_back"} and status_pgto.external_reference:
+    eh_estorno_total = status_pgto.status_detalhe in {"refunded", "charged_back"}
+    eh_reembolso_parcial = not eh_estorno_total and (
+        status_pgto.api_status_detail == "partially_refunded"
+        or (status_pgto.valor_reembolsado is not None and status_pgto.valor_reembolsado > 0)
+    )
+
+    # Estorno total, chargeback ou reembolso parcial -> revoga acesso se já resgatado
+    if eh_estorno_total or eh_reembolso_parcial:
+        if not status_pgto.external_reference:
+            logger.warning(
+                "Webhook estorno/parcial MP sem external_reference "
+                "(id=%s, status=%s, detail=%s, devolvido=%s).",
+                payment_id,
+                status_pgto.status_detalhe,
+                status_pgto.api_status_detail,
+                status_pgto.valor_reembolsado,
+            )
+            return Response(status_code=200)
+
+        motivo = status_pgto.status_detalhe if eh_estorno_total else "reembolso_parcial"
         try:
             async with request.app.state.pool.connection() as conn:
                 ok, detalhe = await admin_service.reembolsar_transacao(
@@ -241,15 +259,22 @@ async def mercadopago_webhook(
                     codigo=status_pgto.external_reference,
                 )
             logger.info(
-                "Webhook estorno MP (id=%s, ref=%s, ok=%s): %s",
+                "Webhook estorno MP (id=%s, ref=%s, motivo=%s, devolvido=%s, ok=%s): %s",
                 payment_id,
                 status_pgto.external_reference,
+                motivo,
+                status_pgto.valor_reembolsado,
                 ok,
                 detalhe,
             )
             return Response(status_code=200)
         except Exception:
-            logger.exception("Erro ao processar estorno do pagamento %s.", payment_id)
+            logger.exception(
+                "Erro ao processar estorno do pagamento %s (ref=%s, motivo=%s).",
+                payment_id,
+                status_pgto.external_reference,
+                motivo,
+            )
             return Response(status_code=500)
 
     if not status_pgto.aprovado or not status_pgto.external_reference:
@@ -258,7 +283,7 @@ async def mercadopago_webhook(
             payment_id,
             status_pgto.status_detalhe,
             status_pgto.external_reference,
-        )
+            )
         return Response(status_code=200)
 
     # Aprovação automática
