@@ -133,7 +133,7 @@ class AssinaturaService:
             codigo_pagamento=codigo_pagamento,
             resultado_mp=resultado_mp,
         )
-
+    
     async def processar_webhook_pagamento(
         self,
         conn: AsyncConnection,
